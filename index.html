@@ -1,0 +1,438 @@
+<!--
+Two Cubes (SVG fake-3D) — Auto Motion + Manual Camera
+
+Original Author: Mr Christopher Arranz
+Copyright (c) 2026 Mr Christopher Arranz
+
+Licensed under:
+Christopher Arranz Non-Commercial License (CANCL-1.0)
+
+PERMISSIONS:
+- Free for personal, educational, and non-commercial use
+- Modification and redistribution allowed WITH attribution
+
+RESTRICTIONS:
+- Commercial use is NOT permitted without a separate commercial license
+- Monetization requires permission and may require commission
+
+ATTRIBUTION REQUIRED:
+"Original work by Mr Christopher Arranz"
+
+See the LICENSE file for full terms.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Two Cubes (SVG) — Auto Motion + Manual Camera</title>
+  <style>
+    html,body { height:100%; margin:0; background:#0b0f14; color:#e8eef7; font-family:system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    .wrap { height:100%; display:grid; place-items:center; }
+    #stage{
+      width:min(94vw, 980px);
+      height:min(88vh, 620px);
+      border:1px solid rgba(255,255,255,.10);
+      border-radius:16px;
+      background:
+        radial-gradient(circle at 25% 20%, rgba(255,255,255,.09), transparent 55%),
+        radial-gradient(circle at 75% 80%, rgba(0,180,255,.06), transparent 55%);
+      overflow:hidden;
+      position:relative;
+      touch-action:none;
+    }
+    .hud{
+      position:absolute; left:12px; top:10px; right:12px;
+      font-size:13px; line-height:1.35;
+      opacity:.92; user-select:none;
+      background: rgba(0,0,0,.28);
+      border: 1px solid rgba(255,255,255,.10);
+      padding:10px 12px;
+      border-radius: 12px;
+      backdrop-filter: blur(2px);
+    }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+    button{
+      background:rgba(255,255,255,.06);
+      border:1px solid rgba(255,255,255,.14);
+      color:#e8eef7;
+      padding:6px 10px;
+      border-radius:10px;
+      font:inherit;
+    }
+    button:active{ transform: translateY(1px); }
+    .err{
+      margin-top:8px;
+      padding:8px 10px;
+      border-radius:10px;
+      border:1px solid rgba(255,120,120,.35);
+      background: rgba(255,60,60,.12);
+      display:none;
+      white-space:pre-wrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size:12px;
+    }
+    svg{ width:100%; height:100%; display:block; }
+
+    /* Optional visible credit */
+    .credit{
+      position:absolute;
+      right:12px;
+      bottom:10px;
+      font-size:12px;
+      opacity:0.55;
+      user-select:none;
+      pointer-events:none;
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div id="stage">
+    <div class="hud">
+      <div><b>Two Cubes (SVG fake-3D)</b></div>
+      <div>1-finger drag = orbit • 2-finger drag = pan (elevation) • pinch = zoom</div>
+      <div class="row">
+        <button id="toggle">Pause</button>
+        <button id="reset">Reset</button>
+        <button id="panUp">Pan ↑</button>
+        <button id="panDown">Pan ↓</button>
+        <button id="panLeft">Pan ←</button>
+        <button id="panRight">Pan →</button>
+      </div>
+      <div class="err" id="errBox"></div>
+    </div>
+
+    <svg id="svg" viewBox="0 0 1000 650" xmlns="http://www.w3.org/2000/svg" aria-label="Two cubes rendered in SVG">
+      <g id="faces"></g>
+    </svg>
+
+    <div class="credit">© 2026 Mr Christopher Arranz</div>
+  </div>
+</div>
+
+<script>
+/*
+  Two Cubes (SVG fake-3D)
+
+  Original Author: Mr Christopher Arranz
+  Year: 2026
+
+  License:
+  Christopher Arranz Non-Commercial License (CANCL-1.0)
+
+  This source code is provided for non-commercial use only.
+  Commercial use, monetization, or inclusion in paid products
+  requires explicit written permission from the author and may
+  require a commission.
+
+  Attribution is mandatory in all copies and derivatives:
+  "Original work by Mr Christopher Arranz"
+
+  See LICENSE file for full terms.
+*/
+(() => {
+  const stage = document.getElementById('stage');
+  const facesGroup = document.getElementById('faces');
+  const errBox = document.getElementById('errBox');
+
+  // Show JS errors on screen (so it’s obvious why it’s blank)
+  window.addEventListener('error', (e) => {
+    errBox.style.display = 'block';
+    errBox.textContent =
+      "JS ERROR:\n" + (e.message || "Unknown") +
+      "\n" + (e.filename || "") + ":" + (e.lineno || "") + ":" + (e.colno || "");
+  });
+
+  const W = 1000, H = 650;
+  const CX = W/2, CY = H/2;
+
+  // ---- Manual camera (no auto camera movement) ----
+  let yaw = 0.75;        // orbit left/right
+  let pitch = -0.35;     // orbit up/down
+  let camDist = 7.0;     // zoom
+  let targetX = 0;       // pan sideways
+  let targetY = 0;       // pan elevation
+  let targetZ = 0;
+
+  // ---- Cube geometry (unit cube: half-extent = 1) ----
+  const size = 1.0; // IMPORTANT: touching math depends on this
+  const V = [
+    [-1,-1,-1],[ 1,-1,-1],[ 1, 1,-1],[-1, 1,-1],
+    [-1,-1, 1],[ 1,-1, 1],[ 1, 1, 1],[-1, 1, 1]
+  ].map(([x,y,z]) => [x*size, y*size, z*size]);
+
+  const FACES = [
+    { idx:[4,5,6,7] }, // front
+    { idx:[1,0,3,2] }, // back
+    { idx:[5,1,2,6] }, // right
+    { idx:[0,4,7,3] }, // left
+    { idx:[7,6,2,3] }, // top
+    { idx:[0,1,5,4] }, // bottom
+  ];
+
+  const cubeColors = [
+    { base:[90, 200, 255] },    // cube A
+    { base:[120, 255, 170] },   // cube B
+  ];
+
+  // Lighting
+  const lightDir = norm([-0.5, -0.35, -1.0]);
+
+  // ---- Auto cube motion ----
+  let autoOn = true;
+  let t0 = performance.now();
+  let frozenT = 0;
+
+  // Base cube centers (start apart)
+  const baseA = { x:-2.2, y:0, z:0 };
+  const baseB = { x: 2.2, y:0, z:0 };
+
+  // They TOUCH at closest: center distance = 2*size
+  const sep0 = (baseB.x - baseA.x);      // 4.4
+  const minSep = 2 * size;              // 2.0 => touch
+  const ampTouch = (sep0 - minSep) / 2; // 1.2 (inward shift per cube)
+
+  const ampX = ampTouch; // guaranteed touch, not overlap
+  const ampY = 0.75;     // vertical amplitude
+  const speedX = 0.95;   // horizontal speed
+  const speedY = 1.25;   // vertical speed
+
+  // ---- Math helpers ----
+  function clamp(v,min,max){ return Math.max(min, Math.min(max, v)); }
+  function add(a,b){ return [a[0]+b[0], a[1]+b[1], a[2]+b[2]]; }
+  function sub(a,b){ return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+  function dot(a,b){ return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+  function cross(a,b){ return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+  function len(a){ return Math.hypot(a[0],a[1],a[2]); }
+  function norm(a){ const l=len(a)||1; return [a[0]/l,a[1]/l,a[2]/l]; }
+  function rotY(p, ang){
+    const [x,y,z]=p; const c=Math.cos(ang), s=Math.sin(ang);
+    return [ x*c + z*s, y, -x*s + z*c ];
+  }
+  function rotX(p, ang){
+    const [x,y,z]=p; const c=Math.cos(ang), s=Math.sin(ang);
+    return [ x, y*c - z*s, y*s + z*c ];
+  }
+
+  function worldToCamera(pWorld){
+    // Pan target
+    let p = [ pWorld[0] - targetX, pWorld[1] - targetY, pWorld[2] - targetZ ];
+    // Orbit
+    p = rotY(p, -yaw);
+    p = rotX(p, -pitch);
+    // Push into view
+    return [ p[0], p[1], p[2] + camDist ];
+  }
+
+  function project(pCam){
+    const near = 0.6;
+    const zz = Math.max(pCam[2], near);
+    const f = 520;
+    return {
+      x: (pCam[0] / zz) * f + CX,
+      y: (pCam[1] / zz) * f + CY,
+      z: zz
+    };
+  }
+
+  function shadeRGB(baseRGB, intensity){
+    const ambient = 0.25;
+    const k = ambient + intensity * 0.85;
+    const r = clamp(Math.round(baseRGB[0]*k), 0, 255);
+    const g = clamp(Math.round(baseRGB[1]*k), 0, 255);
+    const b = clamp(Math.round(baseRGB[2]*k), 0, 255);
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function clearGroup(node){
+    while(node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function makePoly(pointsStr, fill){
+    const el = document.createElementNS("http://www.w3.org/2000/svg","polygon");
+    el.setAttribute("points", pointsStr);
+    el.setAttribute("fill", fill);
+    el.setAttribute("stroke", "rgba(255,255,255,.18)");
+    el.setAttribute("stroke-width", "1");
+    el.setAttribute("stroke-linejoin","round");
+    return el;
+  }
+
+  function buildCubeFaces(cubeIndex, cubeWorldPos){
+    const vWorld = V.map(v => add(v, cubeWorldPos));
+    const vCam   = vWorld.map(worldToCamera);
+    const vProj  = vCam.map(project);
+
+    const out = [];
+    for(const face of FACES){
+      const i0 = face.idx[0], i1 = face.idx[1], i2 = face.idx[2];
+      const p0 = vCam[i0], p1 = vCam[i1], p2 = vCam[i2];
+      const n  = norm(cross(sub(p1,p0), sub(p2,p0)));
+
+      // Backface cull
+      if(n[2] >= 0) continue;
+
+      const intensity = Math.max(0, dot(n, lightDir) * -1);
+      const fill = shadeRGB(cubeColors[cubeIndex].base, intensity);
+
+      const zAvg = (vProj[face.idx[0]].z + vProj[face.idx[1]].z + vProj[face.idx[2]].z + vProj[face.idx[3]].z) / 4;
+      const pts  = face.idx.map(i => `${vProj[i].x.toFixed(2)},${vProj[i].y.toFixed(2)}`).join(" ");
+      out.push({ z:zAvg, pts, fill });
+    }
+    return out;
+  }
+
+  function addShadow(worldPos){
+    const p = project(worldToCamera([worldPos[0], worldPos[1]-1.6, worldPos[2]]));
+    const e = document.createElementNS("http://www.w3.org/2000/svg","ellipse");
+    e.setAttribute("cx", p.x);
+    e.setAttribute("cy", p.y + 120);
+    e.setAttribute("rx", 95);
+    e.setAttribute("ry", 18);
+    e.setAttribute("fill", "rgba(0,0,0,.28)");
+    facesGroup.appendChild(e);
+  }
+
+  function render(cubeApos, cubeBpos){
+    clearGroup(facesGroup);
+
+    addShadow(cubeApos);
+    addShadow(cubeBpos);
+
+    const facesA = buildCubeFaces(0, cubeApos);
+    const facesB = buildCubeFaces(1, cubeBpos);
+    const allFaces = facesA.concat(facesB).sort((a,b) => b.z - a.z);
+
+    for(const f of allFaces){
+      facesGroup.appendChild(makePoly(f.pts, f.fill));
+    }
+  }
+
+  // ---- Animation loop (ONLY cubes auto-move) ----
+  function tick(now){
+    const t = autoOn ? ((now - t0) / 1000) : frozenT;
+
+    // Horizontal inward shift: 0..ampX (never overlaps, touches at max)
+    const inward = (Math.sin(t * speedX) * 0.5 + 0.5) * ampX;
+
+    // Vertical opposite phase
+    const yWave = Math.sin(t * speedY) * ampY;
+
+    const cubeApos = [ baseA.x + inward, baseA.y + yWave,  baseA.z ];
+    const cubeBpos = [ baseB.x - inward, baseB.y - yWave,  baseB.z ];
+
+    render(cubeApos, cubeBpos);
+
+    if(autoOn) frozenT = t;
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  // ---- UI buttons ----
+  const btnToggle = document.getElementById('toggle');
+  const btnReset  = document.getElementById('reset');
+  const panStep = 0.18;
+
+  btnToggle.addEventListener('click', () => {
+    autoOn = !autoOn;
+    btnToggle.textContent = autoOn ? "Pause" : "Resume";
+    if(autoOn){
+      // resume from frozenT
+      t0 = performance.now() - frozenT * 1000;
+    }
+  });
+
+  btnReset.addEventListener('click', () => {
+    yaw = 0.75; pitch = -0.35; camDist = 7.0;
+    targetX = 0; targetY = 0; targetZ = 0;
+    autoOn = true;
+    btnToggle.textContent = "Pause";
+    t0 = performance.now();
+    frozenT = 0;
+  });
+
+  document.getElementById('panUp').addEventListener('click',   () => targetY -= panStep);
+  document.getElementById('panDown').addEventListener('click', () => targetY += panStep);
+  document.getElementById('panLeft').addEventListener('click', () => targetX -= panStep);
+  document.getElementById('panRight').addEventListener('click',() => targetX += panStep);
+
+  // ---- Touch controls (Android friendly) ----
+  const pointers = new Map();
+  let lastOne = null;
+  let lastTwo = null;
+
+  function dist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+  function mid(a,b){ return { x:(a.x+b.x)/2, y:(a.y+b.y)/2 }; }
+
+  stage.addEventListener('pointerdown', (e) => {
+    pointers.set(e.pointerId, { x:e.clientX, y:e.clientY });
+    stage.setPointerCapture(e.pointerId);
+
+    if(pointers.size === 1){
+      lastOne = { x:e.clientX, y:e.clientY };
+      lastTwo = null;
+    } else if(pointers.size === 2){
+      const arr = [...pointers.values()];
+      lastTwo = { m: mid(arr[0],arr[1]), d: dist(arr[0],arr[1]) };
+      lastOne = null;
+    }
+  });
+
+  stage.addEventListener('pointermove', (e) => {
+    if(!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x:e.clientX, y:e.clientY });
+
+    if(pointers.size === 1){
+      // 1-finger orbit
+      const p = [...pointers.values()][0];
+      if(!lastOne){ lastOne = {x:p.x,y:p.y}; return; }
+      const dx = p.x - lastOne.x;
+      const dy = p.y - lastOne.y;
+      lastOne = { x:p.x, y:p.y };
+
+      yaw   += dx * 0.0065;
+      pitch += dy * 0.0060;
+      pitch = clamp(pitch, -1.25, 1.10);
+    }
+    else if(pointers.size === 2){
+      // 2-finger: pan + pinch zoom
+      const arr = [...pointers.values()];
+      const m = mid(arr[0],arr[1]);
+      const d = dist(arr[0],arr[1]);
+      if(!lastTwo){ lastTwo = {m, d}; return; }
+
+      const mdx = m.x - lastTwo.m.x;
+      const mdy = m.y - lastTwo.m.y;
+      const dd  = d - lastTwo.d;
+      lastTwo = { m, d };
+
+      // Pan target: move view center (elevation + sideways)
+      // Scale pan by zoom so it feels consistent
+      const panScale = 0.0032 * camDist;
+      targetX -= mdx * panScale;
+      targetY -= mdy * panScale;
+
+      // Pinch zoom
+      camDist -= dd * 0.012;
+      camDist = clamp(camDist, 3.2, 14.0);
+    }
+  });
+
+  function endPointer(e){
+    pointers.delete(e.pointerId);
+    if(pointers.size === 1){
+      const p = [...pointers.values()][0];
+      lastOne = { x:p.x, y:p.y };
+      lastTwo = null;
+    } else if(pointers.size === 0){
+      lastOne = null; lastTwo = null;
+    }
+  }
+  stage.addEventListener('pointerup', endPointer);
+  stage.addEventListener('pointercancel', endPointer);
+
+})();
+</script>
+</body>
+</html>
